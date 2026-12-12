@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://trueflatten-local.pages.dev/sitemap.xml

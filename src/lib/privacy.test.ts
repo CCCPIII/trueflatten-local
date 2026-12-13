@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { inspectJpegMetadata } from './exifTools';
 import { buildRasterPdf, getJpegDimensions } from './pdfBuilder';
 import { auditPdfBytes } from './pdfVerifier';
-import { buildSampleSensitivePdfBytes, injectSampleExifSegment } from './sampleDocs';
+import {
+  buildSampleSensitivePdfBytes,
+  bytesToBase64Chunked,
+  injectSampleExifSegment,
+} from './sampleDocs';
 
 // Minimal valid 1x1 JPEG bytes with SOF0 marker
 const MINIMAL_CLEAN_JPEG = new Uint8Array([
@@ -58,5 +62,13 @@ describe('EXIF & GPS inspector', () => {
     expect(dirtyAudit.totalTagsFound).toBeGreaterThanOrEqual(5);
     expect(dirtyAudit.items.some((x) => x.tag === 'GPS Latitude')).toBe(true);
     expect(dirtyAudit.items.some((x) => x.tag === 'Camera Model')).toBe(true);
+  });
+
+  it('encodes >100KB buffers via bytesToBase64Chunked without stack overflow', () => {
+    const big = new Uint8Array(120_000);
+    for (let i = 0; i < big.length; i++) big[i] = i & 0xff;
+    const b64 = bytesToBase64Chunked(big);
+    expect(b64.length).toBeGreaterThan(150_000);
+    expect(atob(b64.slice(0, 16)).length).toBe(12);
   });
 });

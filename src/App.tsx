@@ -69,9 +69,15 @@ export function resolvePrivacyRoute(pathname: string): PrivacyPageRoute {
   return 'not-found';
 }
 
-export default function App() {
-  const attrPage = document.documentElement.dataset.page as PrivacyPageRoute | undefined;
-  const route = attrPage || resolvePrivacyRoute(window.location.pathname);
+export default function App({ initialRoute }: { initialRoute?: PrivacyPageRoute } = {}) {
+  const attrPage =
+    typeof document !== 'undefined'
+      ? (document.documentElement.dataset.page as PrivacyPageRoute | undefined)
+      : undefined;
+  const route =
+    initialRoute ||
+    attrPage ||
+    (typeof window !== 'undefined' ? resolvePrivacyRoute(window.location.pathname) : 'home');
 
   if (route === 'faq') return <PrivacyFaqPage />;
   if (route === 'about') return <PrivacyAboutPage />;

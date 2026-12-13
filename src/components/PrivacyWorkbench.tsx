@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -10,23 +10,22 @@ import {
   IdCard,
   Lock,
   MapPinOff,
+  RotateCw,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
+  Undo2,
   Upload,
   X,
 } from 'lucide-react';
 import { compressToTargetKb, type CompressResult } from '../lib/exactCompressor';
 import { inspectJpegMetadata, stripImageMetadata, type JpegInspectionResult } from '../lib/exifTools';
 import { exportIdSheetPdfBytes, renderIdSheetCanvas, type SheetPaper } from '../lib/idSheetBuilder';
-import {
-  flattenAndVerifyDocument,
-  loadImageAsDocPage,
-  loadPdfPagesLocally,
-  type FlattenVerificationReport,
-  type RedactionRect,
-  type RenderedDocPage,
+import type {
+  FlattenVerificationReport,
+  RedactionRect,
+  RenderedDocPage,
 } from '../lib/pdfRenderer';
 import {
   buildSampleSensitivePdfBytes,
@@ -108,11 +107,16 @@ export function PrivacyWorkbench({ config }: { config: PrivacyWorkbenchConfig })
   const [idFrontUrl, setIdFrontUrl] = useState<string | null>(null);
   const [idBackUrl, setIdBackUrl] = useState<string | null>(null);
   const [idPaper, setIdPaper] = useState<SheetPaper>('a4');
-  const [idWatermark, setIdWatermark] = useState<string>('FOR APPLICATION VERIFICATION ONLY — 2026-12-13');
+  const [idWatermark, setIdWatermark] = useState<string>('FOR APPLICATION VERIFICATION ONLY');
   const [idPreviewUrl, setIdPreviewUrl] = useState<string | null>(null);
   const [idPdfBytes, setIdPdfBytes] = useState<Uint8Array | null>(null);
   const idFrontRef = useRef<HTMLInputElement | null>(null);
   const idBackRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    setIdWatermark(`FOR APPLICATION VERIFICATION ONLY — ${today}`);
+  }, []);
 
   // --- TAB 4: Exact KB Compressor ---
   const [compSourceUrl, setCompSourceUrl] = useState<string | null>(null);
@@ -127,6 +131,7 @@ export function PrivacyWorkbench({ config }: { config: PrivacyWorkbenchConfig })
     try {
       setErrorMsg(null);
       setBusyMsg('Rendering 2-page synthetic statement locally...');
+      const { loadPdfPagesLocally } = await import('../lib/pdfRenderer');
       const pdfBytes = buildSampleSensitivePdfBytes();
       const loaded = await loadPdfPagesLocally(pdfBytes);
       setDocName('Sample_Bank_Rental_Statement.pdf');
@@ -152,6 +157,7 @@ export function PrivacyWorkbench({ config }: { config: PrivacyWorkbenchConfig })
       setFlattenReport(null);
       setRedactions([]);
       setBusyMsg(`Loading ${file.name} locally...`);
+      const { loadImageAsDocPage, loadPdfPagesLocally } = await import('../lib/pdfRenderer');
       if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
         const bytes = new Uint8Array(await file.arrayBuffer());
         const loaded = await loadPdfPagesLocally(bytes);
@@ -181,6 +187,7 @@ export function PrivacyWorkbench({ config }: { config: PrivacyWorkbenchConfig })
     try {
       setErrorMsg(null);
       setBusyMsg('Rasterizing, burning redactions into pixels, and auditing output PDF...');
+      const { flattenAndVerifyDocument } = await import('../lib/pdfRenderer');
       const report = await flattenAndVerifyDocument(docPages, redactions, beforeChars, 0.9);
       setFlattenReport(report);
     } catch (err) {
@@ -303,6 +310,32 @@ export function PrivacyWorkbench({ config }: { config: PrivacyWorkbenchConfig })
     }
   };
 
+  const handleRotateIdSide = async (side: 'front' | 'back') => {
+    const srcUrl = side === 'front' ? idFrontUrl : idBackUrl;
+    if (!srcUrl) return;
+    try {
+      const img = await decodeImage(srcUrl);
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      const c = document.createElement('canvas');
+      c.width = h;
+      c.height = w;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      ctx.translate(c.width / 2, c.height / 2);
+      ctx.rotate(Math.PI / 2);
+      ctx.drawImage(img, -w / 2, -h / 2);
+      const rotatedUrl = c.toDataURL('image/png');
+      const nextFront = side === 'front' ? rotatedUrl : idFrontUrl;
+      const nextBack = side === 'back' ? rotatedUrl : idBackUrl;
+      if (side === 'front') setIdFrontUrl(rotatedUrl);
+      else setIdBackUrl(rotatedUrl);
+      if (nextFront) await rebuildIdSheet(nextFront, nextBack, idPaper, idWatermark);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to rotate image');
+    }
+  };
+
   // --- TAB 4 Handlers ---
   const handleLoadSampleCompress = async () => {
     try {
@@ -374,10 +407,10 @@ export function PrivacyWorkbench({ config }: { config: PrivacyWorkbenchConfig })
       {/* 4 Workflow Tabs */}
       <div className="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {[
-          { id: 'redact' as ToolTab, label: '1. True-Flatten Redact', icon: Eraser },
-          { id: 'exif' as ToolTab, label: '2. EXIF & GPS Scrubber', icon: MapPinOff },
-          { id: 'id-pdf' as ToolTab, label: '3. ID Front+Back PDF', icon: IdCard },
-          { id: 'compress' as ToolTab, label: '4. Exact KB Compressor', icon: Gauge },
+          { id: 'redact' as ToolTab, label: '1. Redact PDF', icon: Eraser },
+          { id: 'exif' as ToolTab, label: '2. EXIF / GPS', icon: MapPinOff },
+          { id: 'id-pdf' as ToolTab, label: '3. ID to PDF', icon: IdCard },
+          { id: 'compress' as ToolTab, label: '4. Exact KB', icon: Gauge },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -422,11 +455,11 @@ export function PrivacyWorkbench({ config }: { config: PrivacyWorkbenchConfig })
         <div className="grid gap-6 lg:grid-cols-12">
           <div className="min-w-0 space-y-4 lg:col-span-5">
             <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-extrabold tracking-wide text-slate-900 uppercase">
                   Load PDF or Sensitive Scan
                 </h2>
-                <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                <span className="whitespace-nowrap shrink-0 rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
                   0 Bytes Uploaded
                 </span>
               </div>
@@ -497,7 +530,7 @@ export function PrivacyWorkbench({ config }: { config: PrivacyWorkbenchConfig })
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between text-xs text-slate-600">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                   <span>
                     Boxes on Page {activePageIdx + 1}:{' '}
                     <strong className="tabular-nums">
@@ -505,17 +538,40 @@ export function PrivacyWorkbench({ config }: { config: PrivacyWorkbenchConfig })
                     </strong>
                   </span>
                   {redactions.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRedactions([]);
-                        setFlattenReport(null);
-                      }}
-                      className="inline-flex cursor-pointer items-center gap-1 font-semibold text-red-600 hover:underline"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                      <span>Clear Boxes</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRedactions((prev) => prev.slice(0, -1));
+                          setFlattenReport(null);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 font-semibold text-slate-700 hover:text-slate-950 hover:underline"
+                      >
+                        <Undo2 className="h-3 w-3" />
+                        <span>Undo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRedactions((prev) => prev.filter((r) => r.pageIndex !== activePageIdx));
+                          setFlattenReport(null);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 font-semibold text-amber-700 hover:underline"
+                      >
+                        <span>Clear Page</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRedactions([]);
+                          setFlattenReport(null);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 font-semibold text-red-600 hover:underline"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>Clear All</span>
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -570,22 +626,32 @@ export function PrivacyWorkbench({ config }: { config: PrivacyWorkbenchConfig })
                     • Bytes uploaded to any server: <strong>0 bytes</strong>
                   </li>
                 </ul>
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadBytes(
-                      flattenReport.pdfBytes,
-                      `${docName.replace(/\.[^.]+$/, '') || 'Document'}_TrueFlattened.pdf`,
-                      'application/pdf'
-                    )
-                  }
-                  className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#0F172A] px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800"
-                >
-                  <Download className="h-4 w-4" />
-                  <span>
-                    Download Flattened PDF ({flattenReport.fileSizeKb} KB)
-                  </span>
-                </button>
+                <div className="grid gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadBytes(
+                        flattenReport.pdfBytes,
+                        `${docName.replace(/\.[^.]+$/, '') || 'Document'}_TrueFlattened.pdf`,
+                        'application/pdf'
+                      )
+                    }
+                    className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#0F172A] px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span>
+                      Download Flattened PDF ({flattenReport.fileSizeKb} KB)
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFlattenReport(null)}
+                    className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100/60"
+                  >
+                    <Eraser className="h-3.5 w-3.5" />
+                    <span>Edit Redaction Boxes</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -679,12 +745,25 @@ export function PrivacyWorkbench({ config }: { config: PrivacyWorkbenchConfig })
                             width: `${r.wPct * 100}%`,
                             height: `${r.hPct * 100}%`,
                           }}
-                          className={`absolute border-2 ${
+                          className={`group absolute border-2 ${
                             r.style === 'blackout'
                               ? 'border-red-500 bg-black/85'
                               : 'border-red-500 bg-slate-800/65 backdrop-blur-xs'
                           }`}
-                        />
+                        >
+                          <button
+                            type="button"
+                            aria-label="Delete redaction box"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setRedactions((prev) => prev.filter((item) => item.id !== r.id));
+                            }}
+                            className="absolute -top-2.5 -right-2.5 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-red-600 text-white shadow-xs hover:bg-red-700"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
                       ))}
 
                   {drawingBox && (
@@ -889,6 +968,26 @@ export function PrivacyWorkbench({ config }: { config: PrivacyWorkbenchConfig })
                 >
                   {idBackUrl ? 'Replace Back ID ✓' : '+ Upload Back ID'}
                 </button>
+                {idFrontUrl && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRotateIdSide('front')}
+                    className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-md border border-slate-200 bg-white py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <RotateCw className="h-3 w-3" />
+                    <span>Rotate Front 90°</span>
+                  </button>
+                )}
+                {idBackUrl && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRotateIdSide('back')}
+                    className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-md border border-slate-200 bg-white py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <RotateCw className="h-3 w-3" />
+                    <span>Rotate Back 90°</span>
+                  </button>
+                )}
                 <input
                   ref={idFrontRef}
                   type="file"

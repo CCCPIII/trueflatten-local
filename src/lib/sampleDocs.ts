@@ -180,6 +180,16 @@ export function injectSampleExifSegment(cleanJpeg: Uint8Array): Uint8Array {
   return concat([cleanJpeg.subarray(0, 2), app1Segment, cleanJpeg.subarray(2)]);
 }
 
+export function bytesToBase64Chunked(bytes: Uint8Array): string {
+  const CHUNK = 0x2000; // 8192 bytes per chunk avoids call-stack limits in WebKit/Safari
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    const slice = bytes.subarray(i, Math.min(i + CHUNK, bytes.length));
+    binary += String.fromCharCode.apply(null, Array.from(slice));
+  }
+  return btoa(binary);
+}
+
 export async function generateSampleGpsPhotoBytes(): Promise<{
   bytes: Uint8Array;
   dataUrl: string;
@@ -216,7 +226,7 @@ export async function generateSampleGpsPhotoBytes(): Promise<{
   );
   const cleanBytes = new Uint8Array(await cleanBlob.arrayBuffer());
   const withExif = injectSampleExifSegment(cleanBytes);
-  const b64 = btoa(String.fromCharCode(...withExif));
+  const b64 = bytesToBase64Chunked(withExif);
   return {
     bytes: withExif,
     dataUrl: `data:image/jpeg;base64,${b64}`,
